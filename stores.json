@@ -1,0 +1,20 @@
+[
+  {
+    "name": "いなげや 上尾沼南駅前店",
+    "url": "https://stores.inageya.co.jp/store/?s=140",
+    "type": "inageya",
+    "enabled": true
+  },
+  {
+    "name": "イオンスタイル上尾",
+    "url": "https://www.aeon.com/store/%E3%82%A4%E3%82%AA%E3%83%B3/%E3%82%A4%E3%82%AA%E3%83%B3%E3%82%B9%E3%82%BF%E3%82%A4%E3%83%AB%E4%B8%8A%E5%B0%BE/flyer/",
+    "type": "aeon",
+    "enabled": true
+  },
+  {
+    "name": "ヤオコー 大宮市場店",
+    "url": "https://www.yaoko-net.com/store/store01/245.html",
+    "type": "yaoko",
+    "enabled": true
+  }
+]
