@@ -41,7 +41,7 @@ from playwright.sync_api import (
 # --- 定数 ---
 JST = ZoneInfo("Asia/Tokyo")
 WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]
-GEMINI_MODEL = "gemini-3.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 GMAIL_SMTP_HOST = "smtp.gmail.com"
 GMAIL_SMTP_PORT = 465
 STORE_SLEEP_SECONDS = 6
@@ -950,7 +950,7 @@ def analyze_flyer_with_gemini(
     images: list[FlyerImage],
     today_jst: datetime,
 ) -> tuple[str, str, list[FlyerItem], list[DetailedFlyerItem]]:
-    """Gemini API (gemini-3.5-flash) でチラシ画像を解析し、構造化データを返す。"""
+    """Gemini API (gemini-3.5-flash-lite) でチラシ画像を解析し、構造化データを返す。"""
     prompt = build_prompt(store_name, today_jst)
     contents: list[Any] = [prompt]
     for img in images:

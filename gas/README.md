@@ -1,6 +1,6 @@
 # LINE Bot 連携（Google Apps Script）セットアップ手順
 
-`main.py` が毎朝解析した全店舗のチラシデータを Google Apps Script（GAS）経由で Google ドライブ（`flyer_latest.json`）に保存し、LINE Bot から「買いたいもの」を質問すると Gemini API（`gemini-3.5-flash`）がお得な店舗を回答します。
+`main.py` が毎朝解析した全店舗のチラシデータを Google Apps Script（GAS）経由で Google ドライブ（`flyer_latest.json`）に保存し、LINE Bot から「買いたいもの」を質問すると Gemini API（`gemini-3.5-flash-lite`）がお得な店舗を回答します。
 
 ---
 

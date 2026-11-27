@@ -2,7 +2,7 @@
  * スーパー特売チラシ LINE Bot (Google Apps Script)
  *
  * 1. main.py からの POST (action: "update_flyers") を受け取り、最新チラシJSONをGoogleドライブに上書き保存
- * 2. LINE Messaging API からの Webhook を受け取り、保存済みチラシデータをもとに Gemini API (gemini-3.5-flash) で回答を返信
+ * 2. LINE Messaging API からの Webhook を受け取り、保存済みチラシデータをもとに Gemini API (gemini-3.5-flash-lite) で回答を返信
  *
  * 必要なスクリプトプロパティ:
  *   - GEMINI_API_KEY            : Google AI Studio の Gemini API キー
@@ -12,7 +12,7 @@
  *   - FLYER_DATA_FILE_ID        : Googleドライブ上の flyer_latest.json のファイルID
  */
 
-const GEMINI_MODEL = "gemini-3.5-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const FLYER_FILENAME = "flyer_latest.json";
 const LINE_REPLY_API = "https://api.line.me/v2/bot/message/reply";
 
@@ -193,7 +193,7 @@ function loadFlyerData_() {
 }
 
 /**
- * Gemini API (gemini-3.5-flash) にチラシデータと質問を渡して回答を生成する
+ * Gemini API (gemini-3.5-flash-lite) にチラシデータと質問を渡して回答を生成する
  */
 function askGeminiAboutFlyers_(userQuestion, flyerData) {
   const apiKey = (PropertiesService.getScriptProperties().getProperty("GEMINI_API_KEY") || "").trim();
