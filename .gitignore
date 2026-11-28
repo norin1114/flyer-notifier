@@ -15,8 +15,9 @@ venv/
 .venv/
 env/
 
-# Debug output
+# Debug & Web build output
 debug_images/
+web_dist/
 
 # OS / Editor
 .DS_Store

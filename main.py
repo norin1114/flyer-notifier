@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import smtplib
 import sys
 import time
@@ -1444,6 +1445,88 @@ def load_stores(stores_path: Path, store_filter: str | None = None) -> list[dict
     return active
 
 
+def export_web_app(
+    today_jst: datetime,
+    date_header: str,
+    store_results: list[StoreResult],
+    web_src_dir: Path,
+    out_dir: Path,
+) -> Path:
+    """GitHub Pages等でそのまま配信できる静的PWA Webアプリ一式と最新チラシデータを出力する。"""
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if web_src_dir.exists():
+        for src_file in web_src_dir.iterdir():
+            if src_file.is_file():
+                shutil.copy2(src_file, out_dir / src_file.name)
+
+    data_dir = out_dir / "data"
+    images_root = data_dir / "images"
+    images_root.mkdir(parents=True, exist_ok=True)
+
+    stores_web: list[dict[str, Any]] = []
+    for idx, res in enumerate(store_results):
+        badge_label, badge_color, _ = get_store_badge(res.store_type, res.name)
+        folder_slug = f"{idx + 1:02d}_{sanitize_filename(res.store_type)}"
+        store_img_dir = images_root / folder_slug
+        image_rel_paths: list[str] = []
+
+        if res.images:
+            store_img_dir.mkdir(parents=True, exist_ok=True)
+            for p_idx, img in enumerate(res.images, start=1):
+                fname = f"flyer_{p_idx}.jpg"
+                (store_img_dir / fname).write_bytes(img.data)
+                image_rel_paths.append(f"data/images/{folder_slug}/{fname}")
+
+        stores_web.append(
+            {
+                "store_name": res.name,
+                "store_type": res.store_type,
+                "badge_label": badge_label,
+                "badge_color": badge_color,
+                "url": res.url,
+                "period": res.period,
+                "highlight": res.highlight,
+                "error": res.error,
+                "images": image_rel_paths,
+                "summary_items": [
+                    {
+                        "category": item.category,
+                        "name": item.name,
+                        "price": item.price,
+                        "today_only": item.today_only,
+                        "note": item.note,
+                    }
+                    for item in res.items
+                ],
+                "items": [
+                    {
+                        "category": item.category,
+                        "name": item.name,
+                        "price": item.price,
+                        "unit": item.unit,
+                        "target_date": item.target_date,
+                        "note": item.note,
+                    }
+                    for item in res.all_items
+                ],
+            }
+        )
+
+    web_payload = {
+        "updated_at": today_jst.isoformat(),
+        "date_label": date_header,
+        "stores": stores_web,
+    }
+    (data_dir / "flyer_data.json").write_text(
+        json.dumps(web_payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    return out_dir
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="スーパーのチラシを取得・Gemini解析してGmailで通知します。"
@@ -1456,7 +1539,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="メールを送信せず、結果を標準出力に表示します。",
+        help="メール送信・GAS送信を行わず、結果を標準出力に表示します。",
+    )
+    parser.add_argument(
+        "--no-mail",
+        action="store_true",
+        help="Gmail送信をスキップします（Webアプリ出力・GAS送信のみ行う場合）。",
+    )
+    parser.add_argument(
+        "--export-web",
+        type=Path,
+        default=None,
+        help="静的Webアプリ（PWA）の出力先ディレクトリ（例: web_dist）。",
     )
     parser.add_argument(
         "--skip-ai",
@@ -1497,7 +1591,7 @@ def main() -> int:
     if not args.skip_ai and not gemini_api_key:
         logger.error("環境変数 GEMINI_API_KEY が設定されていません。.env を確認してください。")
         return 1
-    if not args.dry_run and not args.skip_ai:
+    if not args.dry_run and not args.skip_ai and not args.no_mail:
         if not gmail_address or not gmail_app_password:
             logger.error(
                 "環境変数 GMAIL_ADDRESS または GMAIL_APP_PASSWORD が設定されていません。.env を確認してください。"
@@ -1618,6 +1712,16 @@ def main() -> int:
             json_path.write_text(json.dumps(gas_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             logger.info("デバッグ用チラシJSONを保存しました: %s (全%d品)", json_path, total_all_items)
 
+        if args.export_web:
+            web_dir = export_web_app(
+                today_jst=today_jst,
+                date_header=date_header,
+                store_results=store_results,
+                web_src_dir=project_root / "web",
+                out_dir=args.export_web,
+            )
+            logger.info("Webアプリを出力しました: %s (画像: %d枚)", web_dir, total_images)
+
         if args.dry_run:
             print("\n" + "=" * 60)
             print(f"Subject: {subject}")
@@ -1627,16 +1731,19 @@ def main() -> int:
             print(body)
             print("=" * 60 + "\n")
         else:
-            logger.info("Gmailへ通知を送信中... (宛先: %s, 画像: %d枚)", mail_to_address, total_images)
-            send_gmail_notification(
-                gmail_address=gmail_address,
-                app_password=gmail_app_password,
-                to_address=mail_to_address,
-                subject=subject,
-                date_header=date_header,
-                store_results=store_results,
-            )
-            logger.info("Gmail送信完了。")
+            if not args.no_mail:
+                logger.info("Gmailへ通知を送信中... (宛先: %s, 画像: %d枚)", mail_to_address, total_images)
+                send_gmail_notification(
+                    gmail_address=gmail_address,
+                    app_password=gmail_app_password,
+                    to_address=mail_to_address,
+                    subject=subject,
+                    date_header=date_header,
+                    store_results=store_results,
+                )
+                logger.info("Gmail送信完了。")
+            else:
+                logger.info("--no-mail 指定のため Gmail 送信をスキップしました。")
 
             if gas_webhook_url and gas_auth_token:
                 try:

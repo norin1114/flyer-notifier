@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1b8a3e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="特売チラシ" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <title>スーパー特売チラシまとめ</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-main">
+      <h1 class="app-title">🛒 特売チラシ</h1>
+      <span id="updated-label" class="updated-label">読み込み中...</span>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- タブ1: まとめ・比較 -->
+    <section id="tab-summary" class="tab-panel active">
+      <div class="card summary-card">
+        <h2 class="section-title">📌 今日のひとことまとめ</h2>
+        <div id="highlights-list" class="highlights-list"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">🔍 カテゴリ横断比較（重要品）</h2>
+        <div id="category-comparison" class="category-comparison"></div>
+      </div>
+
+      <p class="footer-note">
+        ※ 価格は本体価格中心の自動要約です。税込価格・詳細はチラシタブの原本画像をご確認ください。
+      </p>
+    </section>
+
+    <!-- タブ2: チラシ閲覧・切り取り -->
+    <section id="tab-flyers" class="tab-panel">
+      <div id="store-pills" class="store-pills"></div>
+
+      <div class="flyer-toolbar">
+        <div id="page-pills" class="page-pills"></div>
+        <div class="zoom-controls">
+          <button id="btn-zoom-out" class="icon-btn" type="button" aria-label="縮小">−</button>
+          <button id="btn-zoom-reset" class="icon-btn zoom-pct" type="button">100%</button>
+          <button id="btn-zoom-in" class="icon-btn" type="button" aria-label="拡大">＋</button>
+        </div>
+      </div>
+
+      <div id="viewer-container" class="viewer-container">
+        <div id="viewer-stage" class="viewer-stage">
+          <img id="viewer-image" class="viewer-image" alt="チラシ画像" draggable="false" />
+        </div>
+        <div id="viewer-empty" class="viewer-empty hidden">本日はチラシ掲載がありません</div>
+
+        <!-- 切り取り枠オーバーレイ -->
+        <div id="crop-overlay" class="crop-overlay hidden">
+          <div id="crop-box" class="crop-box">
+            <div class="crop-handle nw" data-handle="nw"></div>
+            <div class="crop-handle ne" data-handle="ne"></div>
+            <div class="crop-handle sw" data-handle="sw"></div>
+            <div class="crop-handle se" data-handle="se"></div>
+            <div class="crop-hint">枠を動かして調整できます</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="viewer-action-bar">
+        <div id="normal-actions" class="action-row">
+          <a id="store-ext-link" class="secondary-btn" href="#" target="_blank" rel="noopener">店舗ページ↗</a>
+          <button id="btn-start-crop" class="primary-btn" type="button">✂️ ここを切り取る</button>
+        </div>
+        <div id="crop-actions" class="action-row hidden">
+          <button id="btn-cancel-crop" class="secondary-btn" type="button">キャンセル</button>
+          <button id="btn-confirm-crop" class="primary-btn confirm-btn" type="button">✅ 切り取りリストに保存</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- タブ3: チラシ切り取りリスト -->
+    <section id="tab-clips" class="tab-panel">
+      <div class="clips-header">
+        <div id="clip-store-filters" class="store-pills"></div>
+        <div class="clips-bulk-actions">
+          <button id="btn-clear-checked" class="text-btn" type="button">買済を削除</button>
+          <button id="btn-clear-all" class="text-btn danger" type="button">全削除</button>
+        </div>
+      </div>
+      <div id="clips-list" class="clips-list"></div>
+      <div id="clips-empty" class="empty-state hidden">
+        <p>✂️ まだ切り取りがありません</p>
+        <p class="empty-sub">「チラシ」タブで欲しい商品を拡大し、「ここを切り取る」を押すとここに保存されます。</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- 画像拡大モーダル（切り取りリスト閲覧用） -->
+  <div id="clip-modal" class="clip-modal hidden" role="dialog" aria-modal="true">
+    <div class="clip-modal-backdrop"></div>
+    <div class="clip-modal-content">
+      <div class="clip-modal-header">
+        <span id="clip-modal-title"></span>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <img id="clip-modal-img" alt="切り取り拡大" />
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- 下部タブナビゲーション -->
+  <nav class="bottom-nav" aria-label="メインナビゲーション">
+    <button class="nav-btn active" data-tab="summary" type="button">
+      <span class="nav-icon">📌</span>
+      <span class="nav-label">まとめ</span>
+    </button>
+    <button class="nav-btn" data-tab="flyers" type="button">
+      <span class="nav-icon">📰</span>
+      <span class="nav-label">チラシ</span>
+    </button>
+    <button class="nav-btn" data-tab="clips" type="button">
+      <span class="nav-icon">✂️</span>
+      <span class="nav-label">切り取り</span>
+      <span id="clips-badge" class="nav-badge hidden">0</span>
+    </button>
+  </nav>
+
+  <script src="./app.js"></script>
+</body>
+</html>

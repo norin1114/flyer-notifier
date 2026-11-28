@@ -1,0 +1,10 @@
+{
+  "name": "スーパー特売チラシまとめ",
+  "short_name": "特売チラシ",
+  "description": "近所のスーパーの最新チラシ閲覧・拡大切り取り・買い物メモアプリ",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1b8a3e",
+  "lang": "ja"
+}
