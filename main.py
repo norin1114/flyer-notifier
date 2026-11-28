@@ -126,6 +126,9 @@ STORE_STYLE_MAP: dict[str, tuple[str, str, str]] = {
     "inageya": ("いなげや", "#1b8a3e", "🟢"),
     "aeon": ("イオン", "#8b1c74", "🟣"),
     "yaoko": ("ヤオコー", "#d93025", "🔴"),
+    "seki": ("セキ薬品", "#e67e22", "🟠"),
+    "aoki": ("アオキ", "#00897b", "🩵"),
+    "itoyokado": ("ヨーカドー", "#1565c0", "🔵"),
 }
 
 
@@ -691,6 +694,113 @@ def _extract_aeon_flyers(
     return results
 
 
+def _extract_seki_flyers(page: Page) -> list[FlyerImage]:
+    """セキ薬品公式チラシページ（/bill）から高解像度チラシ画像（表・裏）を取得する。"""
+    urls: list[str] = page.evaluate(
+        """() => {
+            return Array.from(document.querySelectorAll("img[src*='/uploads/bill_images/']"))
+                .map(i => i.currentSrc || i.src || '')
+                .filter(Boolean);
+        }"""
+    )
+    results: list[FlyerImage] = []
+    for img_url in urls[:MAX_IMAGES_PER_STORE]:
+        try:
+            resp = page.request.get(img_url, timeout=20000)
+            if resp.ok:
+                normalized = normalize_image(resp.body(), source=f"seki:{img_url}")
+                if normalized:
+                    results.append(normalized)
+        except Exception:
+            continue
+    return results
+
+
+def _extract_aoki_flyers(
+    context: BrowserContext,
+    page: Page,
+    collector: NetworkImageCollector,
+) -> tuple[list[FlyerImage], bool]:
+    """クスリのアオキ店舗ページからチラシを取得する。掲載なし時は ( [], True ) を返す。"""
+    try:
+        body_text = page.inner_text("body")
+    except Exception:
+        body_text = ""
+
+    if "本日チラシの掲載はございません" in body_text or "チラシの掲載はございません" in body_text:
+        logger.info("  クスリのアオキ: 本日チラシ掲載なしのためスキップします。")
+        return [], True
+
+    # チラシ掲載がある場合はチラシリンクまたはチラシ本体画像を取得
+    selectors = [
+        "a[href*='shufoo']",
+        "a[href*='flyer']",
+        "a[href*='chirashi']",
+        "a:has-text('チラシ')",
+        "img[alt*='チラシ']",
+    ]
+    target_page = _try_click_flyer_entry(context, page, selectors, collector)
+    candidates: list[FlyerImage] = []
+    for frame in target_page.frames:
+        candidates.extend(_collect_dom_images_from_frame(target_page, frame))
+        candidates.extend(_collect_canvas_images_from_frame(frame))
+    candidates.extend(collector.to_flyer_images())
+
+    # 店舗マップや定型バナー画像を除外
+    filtered = [
+        img for img in candidates
+        if not any(
+            skip in img.source.lower()
+            for skip in ("google_map", "icatch", "button_", "caution_", "logo_")
+        )
+    ]
+    return dedupe_images(filtered, limit=MAX_IMAGES_PER_STORE), False
+
+
+def _extract_itoyokado_flyers(page: Page) -> list[FlyerImage]:
+    """イトーヨーカドー（hatobase）デジタルチラシから表・裏の高解像度画像を取得する。"""
+    results: list[FlyerImage] = []
+    seen_urls: set[str] = set()
+
+    def collect_current() -> None:
+        urls: list[str] = page.evaluate(
+            """() => {
+                return Array.from(document.querySelectorAll("img[src*='content.hatobase.jp/flyer_details/']"))
+                    .map(i => i.currentSrc || i.src || '')
+                    .filter(Boolean);
+            }"""
+        )
+        for u in urls:
+            if u in seen_urls or len(results) >= MAX_IMAGES_PER_STORE:
+                continue
+            seen_urls.add(u)
+            try:
+                resp = page.request.get(u, timeout=25000)
+                if resp.ok:
+                    normalized = normalize_image(resp.body(), source=f"itoyokado:{u}")
+                    if normalized:
+                        results.append(normalized)
+            except Exception:
+                continue
+
+    collect_current()
+
+    # 「裏面を見る」があればクリックして裏面も取得
+    for sel in ("button:has-text('裏面を見る')", "a:has-text('裏面を見る')", "button:has-text('裏面')", "a:has-text('裏面')"):
+        try:
+            loc = page.locator(sel).first
+            if loc.count() > 0 and loc.is_visible(timeout=1500):
+                logger.info("  イトーヨーカドー裏面へ切り替え: %s", sel)
+                loc.click(timeout=5000)
+                _wait_for_page_settle(page, wait_ms=2500)
+                collect_current()
+                break
+        except Exception:
+            continue
+
+    return results
+
+
 def extract_flyer_images(
     context: BrowserContext,
     store: dict[str, Any],
@@ -738,6 +848,24 @@ def extract_flyer_images(
                 "img[alt*='チラシ']",
             ]
             target_page = _try_click_flyer_entry(context, page, selectors, collector)
+
+        elif store_type == "seki":
+            seki_imgs = _extract_seki_flyers(page)
+            if seki_imgs:
+                return dedupe_images(seki_imgs, limit=MAX_IMAGES_PER_STORE)
+            return []
+
+        elif store_type == "aoki":
+            aoki_imgs, no_flyer = _extract_aoki_flyers(context, page, collector)
+            if no_flyer:
+                return []
+            return aoki_imgs
+
+        elif store_type == "itoyokado":
+            iy_imgs = _extract_itoyokado_flyers(page)
+            if iy_imgs:
+                return dedupe_images(iy_imgs, limit=MAX_IMAGES_PER_STORE)
+            return []
 
         elif store_type == "yaoko":
             selectors = [
@@ -1073,7 +1201,7 @@ def _group_items_by_category(
 
 def build_email_body(date_header: str, store_results: list[StoreResult]) -> str:
     """3行まとめ → 店舗URL → カテゴリ横断比較（重要品のみ）のプレーンテキスト本文を生成する。"""
-    lines: list[str] = [f"【今日の3行まとめ】{date_header}"]
+    lines: list[str] = [f"【今日のひとことまとめ】{date_header}"]
     for res in store_results:
         short, _, dot = get_store_badge(res.store_type, res.name)
         if res.error:
@@ -1165,7 +1293,7 @@ def build_email_html(
         "<!DOCTYPE html><html><body style='font-family: -apple-system, BlinkMacSystemFont, \"Hiragino Kaku Gothic ProN\", \"Yu Gothic\", sans-serif; color: #222; line-height: 1.5; max-width: 820px; margin: 0 auto; padding: 14px; background: #ffffff;'>",
         # 1. 今日の3行まとめ
         "<div style='background: #f8f9fa; border: 1px solid #e2e6ea; border-radius: 10px; padding: 14px 16px; margin-bottom: 22px;'>",
-        f"<div style='font-size: 16px; font-weight: 700; margin-bottom: 10px; color: #111;'>📌 今日の3行まとめ（{html.escape(date_header)}）</div>",
+        f"<div style='font-size: 16px; font-weight: 700; margin-bottom: 10px; color: #111;'>📌 今日のひとことまとめ（{html.escape(date_header)}）</div>",
         "<table style='width: 100%; border-collapse: collapse; font-size: 14px;'>",
     ]
 
@@ -1411,18 +1539,17 @@ def main() -> int:
                         logger.info("  デバッグ画像を保存しました: %s", saved_dir)
 
                     if not images:
-                        logger.warning("  %s のチラシ画像を取得できませんでした。", store_name)
+                        logger.info("  %s は本日のチラシ掲載なし（または取得対象なし）。", store_name)
                         store_results.append(
                             StoreResult(
                                 name=store_name,
                                 store_type=store_type,
                                 url=store_url,
-                                period="不明",
-                                highlight="",
+                                period="",
+                                highlight="本日はチラシ掲載なし",
                                 items=[],
                                 all_items=[],
                                 images=[],
-                                error="チラシ画像を取得できませんでした。",
                             )
                         )
                         continue

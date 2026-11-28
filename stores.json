@@ -16,5 +16,23 @@
     "url": "https://www.yaoko-net.com/store/store01/245.html",
     "type": "yaoko",
     "enabled": true
+  },
+  {
+    "name": "セキ薬品 沼南店・平塚店",
+    "url": "https://www.sekiyakuhin.co.jp/bill",
+    "type": "seki",
+    "enabled": true
+  },
+  {
+    "name": "クスリのアオキ 水上公園店",
+    "url": "https://kusuri-aoki-shop-info.com/result?storeCode=435",
+    "type": "aoki",
+    "enabled": true
+  },
+  {
+    "name": "イトーヨーカドー 上尾駅前店",
+    "url": "https://promo.hatobase.jp/flyers/00523/new",
+    "type": "itoyokado",
+    "enabled": true
   }
 ]
