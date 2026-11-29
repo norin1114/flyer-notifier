@@ -1,9 +1,7 @@
 name: Daily Supermarket Flyer Notifier
 
 on:
-  schedule:
-    # 毎日 日本時間 7:17（UTC 22:17）に自動実行（:00/:30の混雑回避）
-    - cron: "17 22 * * *"
+  # 毎朝の自動実行は GAS の時間主導トリガー（triggerDailyFlyerWorkflow）から workflow_dispatch で起動する
   workflow_dispatch:
 
 permissions:

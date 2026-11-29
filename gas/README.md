@@ -13,6 +13,7 @@ GAS エディタの **「プロジェクトの設定」→「スクリプト プ
 | `GEMINI_API_KEY` | Google AI Studio で発行した Gemini API キー |
 | `LINE_CHANNEL_ACCESS_TOKEN` | LINE Developers の Messaging API チャネルアクセストークン（長期） |
 | `GAS_AUTH_TOKEN` | `main.py` からのデータ更新リクエスト認証用の任意のランダム文字列（例: 32文字以上の英数字） |
+| `GITHUB_PAT` | GitHub Actions を毎朝自動起動するための Fine-grained Personal Access Token（`Actions: Read and write` のみ付与） |
 
 > ※ 初回のチラシデータ保存時に、Google ドライブ上の `flyer_latest.json` のファイルIDが `FLYER_DATA_FILE_ID` として自動的にスクリプトプロパティに記録されます（手動設定不要）。
 
@@ -65,3 +66,27 @@ GAS エディタの **「プロジェクトの設定」→「スクリプト プ
 
 1. ブラウザで GAS のウェブアプリ URL にアクセスし、`{"status":"ok","has_data":true,"store_count":3,...}` が返ることを確認する。
 2. LINE Bot に「鶏むね肉どこが安い？」「カレーの材料を買いたい」などと送信し、最新チラシに基づく回答が返ってくれば完了です。
+
+---
+
+## 6. 毎朝の自動実行（GAS トリガー → GitHub Actions 起動）
+
+GitHub Actions の `schedule`（cron）が不安定なため、GAS の時間主導トリガーから `workflow_dispatch` を叩いて毎朝確実に起動します。
+
+1. **GitHub で最小権限トークンを発行する**
+   - [GitHub Settings → Fine-grained tokens](https://github.com/settings/personal-access-tokens/new) を開く
+   - **Repository access**：`Only select repositories` → `norin1114/flyer-notifier` を選択
+   - **Permissions → Repository permissions → Actions**：`Read and write` に設定（他はすべて `No access` のまま）
+   - 「Generate token」で発行されたトークンをコピーする
+2. **GAS にトークンを登録する**
+   - GAS エディタの **「プロジェクトの設定」→「スクリプト プロパティ」** に `GITHUB_PAT` を追加し、手順1のトークンを保存する
+   - `Code.gs` を最新版に貼り替えて保存する（トリガー実行のみの変更なので、LINE Bot 用 Web アプリの URL は変わりません）
+3. **GAS に毎日のトリガーを設定する**
+   - GAS エディタ左メニューの **「トリガー（時計アイコン）」→「トリガーを追加」**
+   - 実行する関数：`triggerDailyFlyerWorkflow`
+   - イベントのソース：`時間主導型`
+   - 時間ベースのトリガーのタイプ：`日付ベースのタイマー`
+   - 時刻を選択：`午前7時〜8時`（お好みの時間帯）
+   - 「保存」をクリック
+4. **動作確認**
+   - GAS エディタ上部で関数 `triggerDailyFlyerWorkflow` を選んで **「実行」** を押し、GitHub の Actions タブで `Daily Supermarket Flyer Notifier` が起動すれば設定完了です。

@@ -8,6 +8,7 @@
  *   - GEMINI_API_KEY            : Google AI Studio の Gemini API キー
  *   - LINE_CHANNEL_ACCESS_TOKEN : LINE Messaging API のチャネルアクセストークン（長期）
  *   - GAS_AUTH_TOKEN            : main.py からの更新リクエスト認証用の任意トークン文字列
+ *   - GITHUB_PAT                : GitHub Actions (workflow_dispatch) 起動用の Fine-grained PAT (Actions: Read and write)
  * （自動保存されるプロパティ）
  *   - FLYER_DATA_FILE_ID        : Googleドライブ上の flyer_latest.json のファイルID
  */
@@ -15,6 +16,10 @@
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const FLYER_FILENAME = "flyer_latest.json";
 const LINE_REPLY_API = "https://api.line.me/v2/bot/message/reply";
+const GITHUB_OWNER = "norin1114";
+const GITHUB_REPO = "flyer-notifier";
+const GITHUB_WORKFLOW_FILE = "daily_flyer.yml";
+const GITHUB_REF = "main";
 
 /**
  * ヘルスチェック用 GET エンドポイント
@@ -310,6 +315,53 @@ function jsonResponse_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(
     ContentService.MimeType.JSON
   );
+}
+
+/**
+ * 時間主導トリガー用: GitHub Actions の daily_flyer.yml (workflow_dispatch) を起動する
+ * GAS の「トリガー」から毎日 午前7時〜8時 などに設定して使用する。
+ */
+function triggerDailyFlyerWorkflow() {
+  const token = (
+    PropertiesService.getScriptProperties().getProperty("GITHUB_PAT") || ""
+  ).trim();
+  if (!token) {
+    throw new Error("GITHUB_PAT is not configured in Script Properties");
+  }
+
+  const url =
+    "https://api.github.com/repos/" +
+    GITHUB_OWNER +
+    "/" +
+    GITHUB_REPO +
+    "/actions/workflows/" +
+    GITHUB_WORKFLOW_FILE +
+    "/dispatches";
+
+  const resp = UrlFetchApp.fetch(url, {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: "Bearer " + token,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "flyer-notifier-gas-trigger",
+    },
+    payload: JSON.stringify({ ref: GITHUB_REF }),
+    muteHttpExceptions: true,
+  });
+
+  const code = resp.getResponseCode();
+  if (code !== 204) {
+    throw new Error(
+      "GitHub workflow_dispatch failed (HTTP " +
+        code +
+        "): " +
+        resp.getContentText("UTF-8").slice(0, 300)
+    );
+  }
+
+  console.log("GitHub Actions workflow_dispatch triggered successfully (" + GITHUB_WORKFLOW_FILE + ").");
 }
 
 /**
