@@ -1527,6 +1527,18 @@ def export_web_app(
     return out_dir
 
 
+def compute_exit_code(store_results: list[StoreResult], fatal_error: bool) -> int:
+    """バッチ全体の終了コードを決定する。一部店舗のみの一時エラーは公開続行のため0を返す。"""
+    if fatal_error:
+        return 1
+    if not store_results:
+        return 0
+    error_count = sum(1 for r in store_results if r.error)
+    if error_count == len(store_results):
+        return 1
+    return 0
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="スーパーのチラシを取得・Gemini解析してGmailで通知します。"
@@ -1606,7 +1618,7 @@ def main() -> int:
     gemini_client = genai.Client(api_key=gemini_api_key) if not args.skip_ai else None
     project_root = Path(__file__).resolve().parent
     store_results: list[StoreResult] = []
-    has_error = False
+    fatal_error = False
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -1674,7 +1686,6 @@ def main() -> int:
                     )
 
                 except Exception as exc:
-                    has_error = True
                     logger.exception("  %s の処理中にエラーが発生しました: %s", store_name, exc)
                     store_results.append(
                         StoreResult(
@@ -1755,13 +1766,21 @@ def main() -> int:
                     )
                     logger.info("GAS送信完了: %s", gas_resp)
                 except Exception as exc:
-                    has_error = True
+                    fatal_error = True
                     logger.exception("GASへのチラシデータ送信に失敗しました: %s", exc)
             elif gas_webhook_url or gas_auth_token:
                 logger.warning("GAS_WEBHOOK_URL と GAS_AUTH_TOKEN の片方のみ設定されているため、GAS送信をスキップしました。")
 
+    store_error_count = sum(1 for r in store_results if r.error)
+    if store_error_count > 0 and store_error_count < len(store_results):
+        logger.warning(
+            "一部店舗（%d/%d件）でエラーが発生しましたが、正常取得分の公開を続行します。",
+            store_error_count,
+            len(store_results),
+        )
+
     logger.info("=== チラシ通知バッチ終了 ===")
-    return 1 if has_error else 0
+    return compute_exit_code(store_results, fatal_error)
 
 
 if __name__ == "__main__":
