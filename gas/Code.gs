@@ -14,6 +14,7 @@
  */
 
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const GEMINI_FALLBACK_MODEL = "gemini-3.5-flash";
 const FLYER_FILENAME = "flyer_latest.json";
 const LINE_REPLY_API = "https://api.line.me/v2/bot/message/reply";
 const GITHUB_OWNER = "norin1114";
@@ -229,12 +230,6 @@ function askGeminiAboutFlyers_(userQuestion, flyerData) {
     userQuestion,
   ].join("\n");
 
-  const url =
-    "https://generativelanguage.googleapis.com/v1/models/" +
-    GEMINI_MODEL +
-    ":generateContent?key=" +
-    encodeURIComponent(apiKey);
-
   const payload = {
     contents: [
       {
@@ -243,30 +238,49 @@ function askGeminiAboutFlyers_(userQuestion, flyerData) {
     ],
   };
 
-  const resp = UrlFetchApp.fetch(url, {
-    method: "post",
-    contentType: "application/json",
-    payload: JSON.stringify(payload),
-    muteHttpExceptions: true,
-  });
+  const models = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL];
+  let lastErr = "";
 
-  const code = resp.getResponseCode();
-  const text = resp.getContentText("UTF-8");
-  if (code < 200 || code >= 300) {
-    throw new Error("Gemini API error HTTP " + code + ": " + text.slice(0, 300));
+  for (let m = 0; m < models.length; m++) {
+    const model = models[m];
+    const url =
+      "https://generativelanguage.googleapis.com/v1/models/" +
+      model +
+      ":generateContent?key=" +
+      encodeURIComponent(apiKey);
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const resp = UrlFetchApp.fetch(url, {
+        method: "post",
+        contentType: "application/json",
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true,
+      });
+
+      const code = resp.getResponseCode();
+      const text = resp.getContentText("UTF-8");
+      if (code >= 200 && code < 300) {
+        const parsed = JSON.parse(text);
+        const candidate =
+          parsed &&
+          parsed.candidates &&
+          parsed.candidates[0] &&
+          parsed.candidates[0].content &&
+          parsed.candidates[0].content.parts &&
+          parsed.candidates[0].content.parts[0] &&
+          parsed.candidates[0].content.parts[0].text;
+        return (candidate || "回答を生成できませんでした。").trim();
+      }
+
+      lastErr = "Gemini API error (" + model + ") HTTP " + code + ": " + text.slice(0, 300);
+      if (code === 429 || code === 500 || code === 502 || code === 503 || code === 504) {
+        Utilities.sleep(1500 * attempt);
+        continue;
+      }
+      throw new Error(lastErr);
+    }
   }
-
-  const parsed = JSON.parse(text);
-  const candidate =
-    parsed &&
-    parsed.candidates &&
-    parsed.candidates[0] &&
-    parsed.candidates[0].content &&
-    parsed.candidates[0].content.parts &&
-    parsed.candidates[0].content.parts[0] &&
-    parsed.candidates[0].content.parts[0].text;
-
-  return (candidate || "回答を生成できませんでした。").trim();
+  throw new Error(lastErr || "Gemini API error");
 }
 
 /**

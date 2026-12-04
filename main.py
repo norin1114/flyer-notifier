@@ -43,6 +43,7 @@ from playwright.sync_api import (
 JST = ZoneInfo("Asia/Tokyo")
 WEEKDAYS_JA = ["月", "火", "水", "木", "金", "土", "日"]
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash"
 GMAIL_SMTP_HOST = "smtp.gmail.com"
 GMAIL_SMTP_PORT = 465
 STORE_SLEEP_SECONDS = 6
@@ -1073,38 +1074,75 @@ def _parse_gemini_json(
         return "不明", first_line, [], []
 
 
+def _is_retryable_gemini_error(exc: Exception) -> bool:
+    """Gemini APIの一時的なレート制限・混雑（429/503/500等）かどうかを判定する。"""
+    msg = str(exc).upper()
+    return any(
+        kw in msg
+        for kw in (
+            "429",
+            "500",
+            "502",
+            "503",
+            "504",
+            "RESOURCE_EXHAUSTED",
+            "UNAVAILABLE",
+            "DEADLINE_EXCEEDED",
+            "HIGH DEMAND",
+            "OVERLOADED",
+        )
+    )
+
+
 def analyze_flyer_with_gemini(
     client: genai.Client,
     store_name: str,
     images: list[FlyerImage],
     today_jst: datetime,
 ) -> tuple[str, str, list[FlyerItem], list[DetailedFlyerItem]]:
-    """Gemini API (gemini-3.5-flash-lite) でチラシ画像を解析し、構造化データを返す。"""
+    """Gemini API でチラシ画像を解析する。503/429時はリトライし、混雑時はフォールバックモデルへ切り替える。"""
     prompt = build_prompt(store_name, today_jst)
     contents: list[Any] = [prompt]
     for img in images:
         contents.append(types.Part.from_bytes(data=img.data, mime_type=img.mime_type))
 
+    models_to_try = [GEMINI_MODEL]
+    if GEMINI_FALLBACK_MODEL and GEMINI_FALLBACK_MODEL != GEMINI_MODEL:
+        models_to_try.append(GEMINI_FALLBACK_MODEL)
+
     last_error: Exception | None = None
-    for attempt in range(1, 4):
-        try:
-            response = client.models.generate_content(
-                model=GEMINI_MODEL,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                ),
-            )
-            text = (response.text or "").strip()
-            return _parse_gemini_json(text)
-        except Exception as exc:
-            last_error = exc
-            if "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
-                wait_sec = 15 * attempt
-                logger.warning("  Gemini APIレート制限のため %d 秒待機してリトライします (%d/3)...", wait_sec, attempt)
-                time.sleep(wait_sec)
-            else:
-                raise
+    for m_idx, model_name in enumerate(models_to_try):
+        max_attempts = 3 if m_idx == 0 else 2
+        for attempt in range(1, max_attempts + 1):
+            try:
+                if m_idx > 0 and attempt == 1:
+                    logger.warning("  %s へフォールバックして解析を再試行します...", model_name)
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                    ),
+                )
+                text = (response.text or "").strip()
+                return _parse_gemini_json(text)
+            except Exception as exc:
+                last_error = exc
+                if _is_retryable_gemini_error(exc):
+                    if attempt < max_attempts:
+                        wait_sec = 10 * attempt
+                        logger.warning(
+                            "  Gemini API一時エラー（%s）のため %d 秒待機してリトライします (%d/%d)...",
+                            model_name,
+                            wait_sec,
+                            attempt,
+                            max_attempts,
+                        )
+                        time.sleep(wait_sec)
+                    else:
+                        logger.warning("  %s でのリトライ上限に達しました: %s", model_name, exc)
+                else:
+                    raise
     raise RuntimeError(f"Gemini API呼び出しに失敗しました: {last_error}")
 
 
@@ -1636,6 +1674,7 @@ def main() -> int:
                     timezone_id="Asia/Tokyo",
                     user_agent=USER_AGENT,
                 )
+                images: list[FlyerImage] = []
                 try:
                     images = extract_flyer_images(context, store, today_jst)
                     logger.info("  取得画像数: %d 枚", len(images))
@@ -1687,19 +1726,38 @@ def main() -> int:
 
                 except Exception as exc:
                     logger.exception("  %s の処理中にエラーが発生しました: %s", store_name, exc)
-                    store_results.append(
-                        StoreResult(
-                            name=store_name,
-                            store_type=store_type,
-                            url=store_url,
-                            period="不明",
-                            highlight="",
-                            items=[],
-                            all_items=[],
-                            images=[],
-                            error=f"処理エラー: {exc}",
+                    if images:
+                        friendly_msg = (
+                            "AI解析が一時混雑のためスキップ（チラシ画像は閲覧可能）"
+                            if _is_retryable_gemini_error(exc)
+                            else "AI解析エラー（チラシ画像は閲覧可能）"
                         )
-                    )
+                        store_results.append(
+                            StoreResult(
+                                name=store_name,
+                                store_type=store_type,
+                                url=store_url,
+                                period="",
+                                highlight=friendly_msg,
+                                items=[],
+                                all_items=[],
+                                images=images,
+                            )
+                        )
+                    else:
+                        store_results.append(
+                            StoreResult(
+                                name=store_name,
+                                store_type=store_type,
+                                url=store_url,
+                                period="不明",
+                                highlight="",
+                                items=[],
+                                all_items=[],
+                                images=[],
+                                error="チラシの取得に失敗しました",
+                            )
+                        )
                 finally:
                     context.close()
 
